@@ -1,7 +1,11 @@
 package com.svt.testapplication
 
 import android.Manifest
-import android.app.*
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,8 +29,16 @@ class EmergencyListenerService : Service() {
     companion object {
         const val CHANNEL_ID = "silent_guardian_channel"
         const val NOTIF_ID = 1
+
         const val ACTION_STOP = "ACTION_STOP_SERVICE"
         const val ACTION_TEST = "ACTION_TEST_EMERGENCY"
+
+        // UI state broadcast -> MainActivity listens and recolors
+        const val ACTION_STATE = "com.svt.testapplication.SG_STATE"
+        const val EXTRA_STATE = "state"
+        const val STATE_LISTENING = "listening"  // mic ON, waiting for keyword
+        const val STATE_EMERGENCY = "emergency"  // keyword detected, handling
+        const val STATE_IDLE = "idle"            // service stopped
 
         private const val DEFAULT_NUMBER = "112"
         private const val DEFAULT_KEYWORD = "help"
@@ -48,6 +60,11 @@ class EmergencyListenerService : Service() {
     private val keyword: String
         get() = Prefs.getKeyword(this) ?: DEFAULT_KEYWORD
 
+    // ---- Broadcast UI state to MainActivity ----
+    private fun broadcastState(state: String) {
+        sendBroadcast(Intent(ACTION_STATE).putExtra(EXTRA_STATE, state).setPackage(packageName))
+    }
+
     override fun onBind(intent: Intent?) = null
 
     override fun onCreate() {
@@ -56,19 +73,19 @@ class EmergencyListenerService : Service() {
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification("Listening for keyword…"))
         initRecognizer()
-        startListening()
+        startListening() // will broadcast LISTENING when started
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d("SGuard", "onStartCommand action=${intent?.action}")
         when (intent?.action) {
             ACTION_STOP -> {
+                // Tell UI we’re going idle, then stop
+                broadcastState(STATE_IDLE)
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_TEST -> {
-                onKeywordDetected() // simulate
-            }
+            ACTION_TEST -> onKeywordDetected() // simulate
         }
         return START_STICKY
     }
@@ -76,6 +93,7 @@ class EmergencyListenerService : Service() {
     override fun onDestroy() {
         stopListening()
         stopRecordingQuietly()
+        broadcastState(STATE_IDLE)
         super.onDestroy()
     }
 
@@ -95,9 +113,7 @@ class EmergencyListenerService : Service() {
                 override fun onEndOfSpeech() {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
 
-                override fun onPartialResults(partials: Bundle?) {
-                    checkBundle(partials)
-                }
+                override fun onPartialResults(partials: Bundle?) { checkBundle(partials) }
 
                 override fun onResults(results: Bundle?) {
                     checkBundle(results)
@@ -117,22 +133,11 @@ class EmergencyListenerService : Service() {
         }
 
         recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-
-            // Keep a session alive longer -> fewer restarts (less mic chime)
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                5000
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                5000
-            )
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 30000)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
@@ -151,6 +156,7 @@ class EmergencyListenerService : Service() {
         try {
             speechRecognizer?.startListening(recognizerIntent)
             updateNotif("Listening for \"$keyword\" …")
+            broadcastState(STATE_LISTENING)
         } catch (e: Exception) {
             Log.d("SGuard", "startListening exception: ${e.message}")
             restartListening(800)
@@ -164,8 +170,7 @@ class EmergencyListenerService : Service() {
             speechRecognizer?.cancel()
             speechRecognizer?.destroy()
             speechRecognizer = null
-        } catch (_: Exception) {
-        }
+        } catch (_: Exception) {}
     }
 
     private fun restartListening(delayMs: Long = 300) {
@@ -174,6 +179,8 @@ class EmergencyListenerService : Service() {
             try {
                 speechRecognizer?.cancel()
                 speechRecognizer?.startListening(recognizerIntent)
+                updateNotif("Listening for \"$keyword\" …")
+                broadcastState(STATE_LISTENING)
             } catch (_: Exception) {
                 if (!cancelListenRestart && !handlingEmergency) restartListening(delayMs)
             }
@@ -181,8 +188,7 @@ class EmergencyListenerService : Service() {
     }
 
     private fun checkBundle(bundle: Bundle?) {
-        val matches =
-            bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
+        val matches = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
         Log.d("SGuard", "Heard: $matches")
         if (matches.any { it.contains(keyword, ignoreCase = true) }) onKeywordDetected()
     }
@@ -193,10 +199,16 @@ class EmergencyListenerService : Service() {
         if (handlingEmergency) return
         handlingEmergency = true
         cancelListenRestart = true
-        updateNotif("Keyword detected — recording & notifying")
+        updateNotif("Keyword detected — recording, call options & SMS")
+        broadcastState(STATE_EMERGENCY)
 
         startRecording()
-        getLocationThenNotify()
+
+        // Show CALL options immediately (no auto-call)
+        postEmergencyCallOptions()
+
+        // Get location, then AUTO-SEND SMS in background to all saved numbers
+        getLocationThenSendSmsToAll()
     }
 
     private fun startRecording() {
@@ -218,103 +230,129 @@ class EmergencyListenerService : Service() {
 
     private fun stopRecordingQuietly() {
         try {
-            mediaRecorder?.apply {
-                stop()
-                reset()
-                release()
-            }
-        } catch (_: Exception) {
-        }
+            mediaRecorder?.apply { stop(); reset(); release() }
+        } catch (_: Exception) {}
         mediaRecorder = null
     }
 
-    private fun getLocationThenNotify() {
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            sendSms(null)
-            placeCall()
+    // --- Get location, then AUTO-send SMS to all saved numbers ---
+    private fun getLocationThenSendSmsToAll() {
+        val recipients = Prefs.getSmsList(this)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        if (recipients.isEmpty()) {
+            updateNotif("No SMS recipients saved")
             finishCycle()
             return
         }
+
+        val base = "EMERGENCY! I need help."
+
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            val msg = "$base Location: permission not granted."
+            sendSmsToAll(msg, recipients)
+            finishCycle()
+            return
+        }
+
         val cts = CancellationTokenSource()
         fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
             .addOnSuccessListener { loc ->
-                val pair = loc?.let { it.latitude to it.longitude }
-                sendSms(pair)
-                placeCall()
+                val msg = if (loc != null) {
+                    val map = "https://www.google.com/maps?q=${loc.latitude},${loc.longitude}"
+                    "$base Location: $map"
+                } else {
+                    "$base Location: unavailable"
+                }
+                sendSmsToAll(msg, recipients)
                 finishCycle()
             }
             .addOnFailureListener {
-                sendSms(null)
-                placeCall()
+                val msg = "$base Location: unavailable"
+                sendSmsToAll(msg, recipients)
                 finishCycle()
             }
     }
 
-    private fun sendSms(coords: Pair<Double, Double>?) {
+    // --- AUTO-send to all recipients using SmsManager (multipart-safe) ---
+    private fun sendSmsToAll(messageBody: String, recipients: List<String>) {
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
             != PackageManager.PERMISSION_GRANTED
         ) {
             updateNotif("Missing SEND_SMS permission")
             return
         }
-        val map =
-            coords?.let { "https://www.google.com/maps?q=${it.first},${it.second}" }
-                ?: "Location unavailable"
-        val msg = "EMERGENCY! I need help. Location: $map"
-        try {
-            SmsManager.getDefault().sendTextMessage(phoneNumber, null, msg, null, null)
-            updateNotif("SMS sent to $phoneNumber")
-        } catch (_: Exception) {
-            updateNotif("Failed to send SMS")
-        }
-    }
 
-    // ====== Minimal additions to improve CALL reliability (no behavior break) ======
-    private fun placeCall() {
-        val uri = Uri.parse("tel:$phoneNumber")
-        val call = Intent(Intent.ACTION_CALL, uri)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val dial = Intent(Intent.ACTION_DIAL, uri)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val sms = SmsManager.getDefault()
+        var sent = 0
+        var failed = 0
 
-        try {
-            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE)
-                == PackageManager.PERMISSION_GRANTED
-            ) {
-                startActivity(call) // may be blocked by some OEMs in background
-                updateNotif("Calling $phoneNumber …")
-            } else {
-                startActivity(dial)
-                updateNotif("Open dialer for $phoneNumber")
+        recipients.forEach { to ->
+            try {
+                val parts = sms.divideMessage(messageBody)
+                if (parts.size > 1) {
+                    sms.sendMultipartTextMessage(to, null, parts, null, null)
+                } else {
+                    sms.sendTextMessage(to, null, messageBody, null, null)
+                }
+                sent++
+            } catch (e: Exception) {
+                Log.e("SGuard", "SMS to $to failed: ${e.message}")
+                failed++
             }
-        } catch (e: Exception) {
-            // Post a user-tap ‘Call Now’ action (always works)
-            postCallActionNotification(uri)
-            updateNotif("Tap 'Call Now' to place call")
-            Log.e("SGuard", "placeCall failed: ${e.message}")
         }
+
+        val summary = buildString {
+            append("SMS sent to $sent contact")
+            if (sent != 1) append("s")
+            if (failed > 0) append(" ($failed failed)")
+            append(".")
+        }
+        postToastNotif(summary)
     }
 
-    private fun postCallActionNotification(uri: Uri) {
+    /** Shows the call options notification (Call saved contact or Call 112). */
+    private fun postEmergencyCallOptions() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val callPi = PendingIntent.getActivity(
-            this, 101,
-            Intent(Intent.ACTION_CALL, uri)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+
+        val contact = phoneNumber
+        val emer = "112"
+
+        fun callPendingIntent(number: String, reqCode: Int): PendingIntent {
+            val uri = Uri.parse("tel:$number")
+            val canCall = ActivityCompat.checkSelfPermission(
+                this, Manifest.permission.CALL_PHONE
+            ) == PackageManager.PERMISSION_GRANTED
+
+            val intent = (if (canCall) {
+                Intent(Intent.ACTION_CALL, uri)
+            } else {
+                Intent(Intent.ACTION_DIAL, uri)
+            }).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+            return PendingIntent.getActivity(
+                this, reqCode, intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }
+
+        val callContactPi = callPendingIntent(contact, 201)
+        val call112Pi = callPendingIntent(emer, 202)
+
         val nb = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_call_outgoing)
-            .setContentTitle("Silent Guardian")
-            .setContentText("Tap to call $phoneNumber now")
+            .setContentTitle("Emergency options")
+            .setContentText("Keyword detected. Choose who to call.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .addAction(android.R.drawable.sym_call_outgoing, "Call Now", callPi)
-        nm.notify(1002, nb.build())
+            .addAction(android.R.drawable.sym_call_outgoing, "Call $contact", callContactPi)
+            .addAction(android.R.drawable.sym_call_outgoing, "Call 112", call112Pi)
+
+        nm.notify(1003, nb.build())
     }
-    // ==============================================================================
 
     private fun finishCycle() {
         mainHandler.postDelayed({
@@ -322,6 +360,7 @@ class EmergencyListenerService : Service() {
             handlingEmergency = false
             cancelListenRestart = false
             updateNotif("Listening for \"$keyword\" …")
+            broadcastState(STATE_LISTENING)
             restartListening(800)
         }, RECORD_SECONDS * 1000)
     }
@@ -339,26 +378,18 @@ class EmergencyListenerService : Service() {
         )
     }
 
+    /** Persistent foreground notification — only Stop button */
     private fun buildNotification(text: String): Notification {
         val stopIntent =
             Intent(this, EmergencyListenerService::class.java).apply { action = ACTION_STOP }
         val stopPi =
             PendingIntent.getService(this, 0, stopIntent, PendingIntent.FLAG_IMMUTABLE)
 
-        // Extra convenience: Call Now action in the persistent notif too
-        val callUri = Uri.parse("tel:$phoneNumber")
-        val callPi = PendingIntent.getActivity(
-            this, 102,
-            Intent(Intent.ACTION_CALL, callUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Silent Guardian")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
             .setOngoing(true)
-            .addAction(android.R.drawable.sym_call_outgoing, "Call Now", callPi)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPi)
             .build()
     }
@@ -366,5 +397,17 @@ class EmergencyListenerService : Service() {
     private fun updateNotif(text: String) {
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .notify(NOTIF_ID, buildNotification(text))
+    }
+
+    private fun postToastNotif(text: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nb = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setContentTitle("Silent Guardian")
+            .setContentText(text)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(1005, nb)
     }
 }

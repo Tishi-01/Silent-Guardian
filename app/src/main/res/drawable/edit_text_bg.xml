@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+
+    <!-- 20% transparent fill -->
+    <solid android:color="#332196F3"/>
+    <!-- #33 = 20% alpha, then 2196F3 -->
+
+    <!-- Rounded corners (optional, matches your style) -->
+    <corners android:radius="8dp"/>
+
+    <!-- Border stroke -->
+    <stroke
+        android:width="2dp"
+        android:color="#2196F3"/>
+</shape>

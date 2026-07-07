@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:background="#2196F3"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- Rounded Top Header -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="140dp"
+        android:background="@drawable/top_bar_bg"
+        android:gravity="center">
+
+        <TextView
+            android:text="EMERGENCY\nCONTACT"
+            android:textStyle="bold"
+            android:textAllCaps="true"
+            android:textColor="#2196F3"
+            android:textSize="26sp"
+            android:gravity="center"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+    </LinearLayout>
+
+    <!-- White Card -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_margin="20dp"
+        android:background="@drawable/panel_bg"
+        android:padding="20dp"
+        android:orientation="vertical">
+
+        <!-- Calling emergency contact -->
+        <TextView
+            android:text="CALLING EMERGENCY CONTACT"
+            android:textStyle="bold"
+            android:textColor="#101010"
+            android:textSize="16sp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+
+        <EditText
+            android:id="@+id/etCallContact"
+            android:hint="Enter phone (e.g. +91XXXXXXXXXX or 98XXXXXXXX)"
+            android:inputType="phone"
+            android:background="@drawable/edit_text_bg"
+            android:layout_marginTop="10dp"
+            android:padding="10dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"/>
+
+        <!-- Spacer -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="18dp"/>
+
+        <!-- Messaging contacts -->
+        <TextView
+            android:text="MESSAGING EMERGENCY CONTACT"
+            android:textStyle="bold"
+            android:textColor="#101010"
+            android:textSize="16sp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+
+        <!-- Dynamic container for up to 5 numbers -->
+        <LinearLayout
+            android:id="@+id/containerMsgContacts"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="10dp"/>
+
+        <!-- Controls row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnAdd"
+                android:text="+"
+                android:textSize="28sp"
+                android:textStyle="bold"
+                android:textColor="#000000"
+                android:padding="8dp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"/>
+
+            <TextView
+                android:id="@+id/btnRemove"
+                android:text="  -"
+                android:textSize="28sp"
+                android:textStyle="bold"
+                android:textColor="#000000"
+                android:padding="8dp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"/>
+        </LinearLayout>
+
+        <!-- Save button -->
+        <TextView
+            android:id="@+id/btnSave"
+            android:text="SAVE"
+            android:textStyle="bold"
+            android:textAllCaps="true"
+            android:textColor="#FFFFFF"
+            android:gravity="center"
+            android:layout_marginTop="16dp"
+            android:padding="12dp"
+            android:background="#2196F3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"/>
+    </LinearLayout>
+</LinearLayout>

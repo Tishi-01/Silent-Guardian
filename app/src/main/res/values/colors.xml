@@ -1,10 +1,24 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="purple_200">#FFBB86FC</color>
-    <color name="purple_500">#FF6200EE</color>
-    <color name="purple_700">#FF3700B3</color>
-    <color name="teal_200">#FF03DAC5</color>
-    <color name="teal_700">#FF018786</color>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
+    <!-- BLUE: Neutral -->
+    <color name="sg_blue_primary">#2196F3</color>
+    <color name="sg_blue_accent">#2196F3</color>
+    <color name="sg_blue_input_bg">#E3F2FD</color>
+    <color name="sg_blue_border">#90CAF9</color>
+
+    <!-- GREEN: Listening -->
+    <color name="sg_green_primary">#4CD964</color>
+    <color name="sg_green_accent">#2EBE50</color>
+    <color name="sg_green_input_bg">#E6FAEA</color>
+    <color name="sg_green_border">#8FE5A7</color>
+
+    <!-- RED: Emergency -->
+    <color name="sg_red_primary">#E05C5C</color>
+    <color name="sg_red_accent">#D84343</color>
+    <color name="sg_red_input_bg">#F9DADA</color>
+    <color name="sg_red_border">#F1A1A1</color>
+
+    <!-- neutrals -->
+    <color name="sg_white">#FFFFFF</color>
+    <color name="sg_black">#101010</color>
+    <color name="sg_shadow">#1F000000</color>
 </resources>
